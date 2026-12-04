@@ -138,7 +138,7 @@ local function AuctionatorPrice(id, name)
 	end
 
 	local api = Auctionator and Auctionator.API and Auctionator.API.v1
-	if api and api.GetAuctionPriceByItemID then
+	if id and api and api.GetAuctionPriceByItemID then
 		local ok, p = pcall(api.GetAuctionPriceByItemID, "GreedyGoblin", id)
 		if ok and type(p) == "number" and p > 0 then return p end
 	end
@@ -307,7 +307,6 @@ local memo = {}
 -- CrafterKeys order, so this character wins).
 local byProduct = {}
 local ownerOf = {}      -- [recipe] = alt's name, only for recipes of OTHER characters
-local vellumCache = {}  -- [vellum id] = node or false (no price known), valid until the next BuildIndex
 local ahP = EMPTY       -- this realm's AH price table, captured by BuildIndex
 
 -- Character keys whose recipes may be used: this character first (so it wins
@@ -328,7 +327,7 @@ local function CrafterKeys()
 end
 
 local function BuildIndex()
-	byProduct, memo, ownerOf, vellumCache = {}, {}, {}, {}
+	byProduct, memo, ownerOf = {}, {}, {}
 	local d = AHData()
 	ahP = d and d.p or EMPTY
 	local me = CharKey()
@@ -358,6 +357,7 @@ local function BuildIndex()
 end
 
 local Node
+local evalVisiting = {} -- reused; Node leaves it as it found it
 
 -- Unit cost of crafting with recipe r, or nil when a reagent has no price.
 -- Every reagent is evaluated even after one is unpriced, so all of them land
@@ -422,10 +422,7 @@ end
 -- crafting it (e.g. on an Inscription alt). Returns its node or nil.
 local function VellumOption(kind, tier)
 	local id = VELLUM_ID[kind][tier]
-	local c = vellumCache[id]
-	if c ~= nil then return c or nil end
-	local node = Node(id, VellumName(kind, tier), {}, 1)
-	vellumCache[id] = node.cost and node or false
+	local node = memo[id] or Node(id, VellumName(kind, tier), evalVisiting, 1)
 	return node.cost and node or nil
 end
 
@@ -468,8 +465,6 @@ local function ScrollPrice(name)
 	p = AuctionatorPrice(nil, sn) or AuctionatorPrice(nil, name)
 	if p then return p, true end
 end
-
-local evalVisiting = {} -- reused; Node leaves it as it found it
 
 -- res = { r, kids, v, cost, sell, sellSrc, profit, margin } (8 fields = one
 -- small hash). v: nil = not an enchant, false = ring enchant (no vellum),
@@ -645,7 +640,7 @@ end
 -- Window closed: drop every derived table so it can be garbage collected.
 -- Only the saved variables stay resident.
 function GG:Release()
-	byProduct, memo, ownerOf, vellumCache, ahP = {}, {}, {}, {}, EMPTY
+	byProduct, memo, ownerOf, ahP = {}, {}, {}, EMPTY
 	self.results, self.view = nil, nil
 	-- fresh tables rather than wipe(): wipe keeps the allocated capacity
 	viewBuf, matchMemo, lowerCache = {}, {}, setmetatable({}, LOWER_MT)
@@ -948,11 +943,6 @@ local function GetElvUI()
 	if ok2 and type(S) == "table" then return E, S end
 end
 
-function GG:SkinButton(b)
-	local E, S = GetElvUI()
-	if E and S.HandleButton then pcall(S.HandleButton, S, b) end
-end
-
 function GG:SkinWindow(f)
 	local E, S = GetElvUI()
 	if not E then return end
@@ -1129,6 +1119,10 @@ end
 
 function GG:ReleaseUI()
 	fitCache, suffixCache = {}, {}
+	local f = self.frame
+	if f then
+		for _, row in ipairs(f.rows) do row.res = nil end
+	end
 end
 
 function GG:CreateWindow()
@@ -1151,7 +1145,8 @@ function GG:CreateWindow()
 		insets = { left = 11, right = 12, top = 12, bottom = 11 },
 	})
 	f:Hide()
-	f:SetScript("OnHide", function() GG:Release() end)
+	-- still IsShown() when only a parent was hidden (Alt-Z): keep the data then
+	f:SetScript("OnHide", function(self) if not self:IsShown() then GG:Release() end end)
 	table.insert(UISpecialFrames, "GreedyGoblinFrame")
 
 	f.measure = f:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
@@ -1218,8 +1213,9 @@ function GG:CreateWindow()
 	sf:SetPoint("TOPLEFT", f, "TOPLEFT", 30, -102)
 	sf:SetWidth(790)
 	sf:SetHeight(ROWS * ROW_H)
+	local function Redraw() GG:UpdateList() end
 	sf:SetScript("OnVerticalScroll", function(self, offset)
-		FauxScrollFrame_OnVerticalScroll(self, offset, ROW_H, function() GG:UpdateList() end)
+		FauxScrollFrame_OnVerticalScroll(self, offset, ROW_H, Redraw)
 	end)
 	f.scroll = sf
 	f:EnableMouseWheel(true)

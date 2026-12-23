@@ -179,3 +179,7 @@ Everything computed for the window (costs, the list, search and layout caches) i
 > Auctionator prices are read live from Auctionator's own database and are never stored in `GreedyGoblinDB`.
 
 Use the **Clear Database** button or `/gg clear` to delete everything, then open your profession windows again to re-learn recipes.
+
+## License
+
+[MIT](LICENSE)
